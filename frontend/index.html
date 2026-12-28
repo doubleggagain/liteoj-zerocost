@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LiteOJ - 零成本在线评测与题单训练平台</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <a class="brand" onclick="navigate('problems')">
+        <span id="siteNameText">LiteOJ</span>
+        <span class="brand-badge">C++17 / Py3</span>
+      </a>
+      <nav class="nav-links">
+        <button class="nav-btn active" data-nav="problems" onclick="navigate('problems')">题库</button>
+        <button class="nav-btn" data-nav="lists" onclick="navigate('lists')">题单</button>
+        <button class="nav-btn" data-nav="submissions" onclick="navigate('submissions')">提交记录</button>
+        <button class="nav-btn" data-nav="leaderboard" onclick="navigate('leaderboard')">排行榜</button>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <div id="enginePill" class="engine-pill waking" title="Render 评测后端实时探活状态">
+        <span class="dot"></span>
+        <span id="engineStatusText">引擎连接中...</span>
+      </div>
+      <div id="authArea"></div>
+      <a class="btn btn-sm" href="/ops" title="教师与题库管理后台">教务后台</a>
+    </div>
+  </header>
+
+  <div id="noticeBar" class="notice-bar hidden"></div>
+
+  <!-- 1. 题库大厅视图 -->
+  <main id="view-problems" class="container">
+    <div class="card">
+      <div class="filter-bar">
+        <input type="text" id="probSearch" placeholder="搜索题号、标题或算法标签（如 P1005 / 最短路 / 二分）..." oninput="loadProblems()" />
+        <select id="probDiff" onchange="loadProblems()">
+          <option value="">全部难度</option>
+          <option value="入门">入门</option>
+          <option value="普及-">普及-</option>
+          <option value="普及/提高-">普及/提高-</option>
+          <option value="提高+/省选-">提高+/省选-</option>
+        </select>
+        <button class="btn" onclick="resetProblemFilters()">重置筛选</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:76px">状态</th>
+              <th style="width:96px">题号</th>
+              <th>题目名称</th>
+              <th>算法标签</th>
+              <th style="width:100px">难度</th>
+              <th style="width:130px">时空限制</th>
+              <th style="width:110px">通过 / 提交</th>
+            </tr>
+          </thead>
+          <tbody id="problemsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- 2. 题单广场与题单详情视图 -->
+  <main id="view-lists" class="container hidden">
+    <div id="listsGridWrap">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <div>
+          <h2 style="margin:0;font-size:20px;">专题训练与作业题单</h2>
+          <p style="margin:2px 0 0;font-size:13px;color:var(--text-muted);">按知识点循序渐进闯关，自动统计个人完成进度与班级题单完成榜</p>
+        </div>
+      </div>
+      <div id="sheetsGrid" class="sheet-grid"></div>
+    </div>
+
+    <div id="listDetailWrap" class="hidden">
+      <div class="card" style="margin-bottom:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;">
+          <div style="flex:1;min-width:260px;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+              <button class="btn btn-sm" onclick="closeListDetail()">← 返回题单广场</button>
+              <span id="ldCategory" class="badge diff-mid2"></span>
+              <span id="ldIdBadge" class="tag-chip"></span>
+            </div>
+            <h2 id="ldTitle" style="margin:4px 0 6px;font-size:21px;"></h2>
+            <p id="ldDesc" style="margin:0;font-size:13.5px;color:var(--text-muted);"></p>
+          </div>
+          <div style="min-width:220px;background:var(--surface-alt);padding:12px 16px;border-radius:10px;">
+            <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:6px;">
+              <span>我的通关进度</span>
+              <span id="ldProgressText">0 / 0 (0%)</span>
+            </div>
+            <div class="progress-track">
+              <div id="ldProgressBar" class="progress-fill" style="width:0%"></div>
+            </div>
+          </div>
+        </div>
+        <div class="sub-tabs" style="margin-top:14px;border-top:1px solid var(--border);padding-top:10px;">
+          <button class="sub-tab active" id="ldTabProbsBtn" onclick="switchListSubTab('probs')">题单题目列表</button>
+          <button class="sub-tab" id="ldTabBoardBtn" onclick="switchListSubTab('board')">本题单完成度排行榜</button>
+        </div>
+      </div>
+
+      <div id="ldProbsPanel" class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:60px">序号</th>
+                <th style="width:84px">状态</th>
+                <th style="width:96px">题号</th>
+                <th>题目名称</th>
+                <th>算法标签</th>
+                <th style="width:100px">难度</th>
+                <th style="width:110px">通过 / 提交</th>
+              </tr>
+            </thead>
+            <tbody id="ldProblemsTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="ldBoardPanel" class="card hidden">
+        <div class="table-wrap">
+          <table>
+            <thead id="ldBoardThead"></thead>
+            <tbody id="ldBoardTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- 3. 左右分栏沉浸式做题工作台 -->
+  <section id="view-workbench" class="workbench hidden">
+    <div class="wb-left">
+      <div id="wbSheetStrip" class="sheet-nav-strip hidden">
+        <span id="wbSheetInfo" style="font-weight:600;cursor:pointer;" onclick="backToActiveSheet()">← 返回题单</span>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-sm" id="wbPrevProbBtn" onclick="stepSheetProblem(-1)">上一题</button>
+          <button class="btn btn-sm" id="wbNextProbBtn" onclick="stepSheetProblem(1)">下一题</button>
+        </div>
+      </div>
+      <div class="wb-left-header">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+          <h1 class="wb-prob-title" id="wbTitle">P1001</h1>
+          <button class="btn btn-sm" onclick="navigate('problems')">题库列表</button>
+        </div>
+        <div class="wb-meta-row" id="wbMetaRow"></div>
+        <div class="sub-tabs">
+          <button class="sub-tab active" data-wbtab="statement" onclick="switchWbTab('statement')">题目描述</button>
+          <button class="sub-tab" data-wbtab="solution" onclick="switchWbTab('solution')">题解与标程</button>
+          <button class="sub-tab" data-wbtab="mysubs" onclick="switchWbTab('mysubs')">本题提交</button>
+        </div>
+      </div>
+      <div class="wb-left-body">
+        <div id="wbTabStatement">
+          <div id="wbStatementMd" class="md-body"></div>
+          <div class="sample-grid" id="wbSampleGrid">
+            <div class="sample-box">
+              <div class="sample-box-head">
+                <span>样例输入</span>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn btn-sm" onclick="fillSampleToCustom()">填入自测</button>
+                  <button class="btn btn-sm" onclick="copyTextById('wbSampleIn')">复制</button>
+                </div>
+              </div>
+              <pre id="wbSampleIn"></pre>
+            </div>
+            <div class="sample-box">
+              <div class="sample-box-head">
+                <span>样例输出</span>
+                <button class="btn btn-sm" onclick="copyTextById('wbSampleOut')">复制</button>
+              </div>
+              <pre id="wbSampleOut"></pre>
+            </div>
+          </div>
+        </div>
+
+        <div id="wbTabSolution" class="hidden">
+          <div id="wbSolutionMd" class="md-body"></div>
+        </div>
+
+        <div id="wbTabMysubs" class="hidden">
+          <div id="wbMySubsList"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="wb-right">
+      <div class="editor-toolbar">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <select id="langSelect" onchange="onLangChange()">
+            <option value="cpp17">C++17 (g++ -O2)</option>
+            <option value="python3">Python 3.11</option>
+          </select>
+          <button class="btn btn-sm" style="background:#262c3a;color:#e2e8f0;border-color:#384152;" onclick="resetCodeTemplate()">重置模板</button>
+        </div>
+        <span id="autoSaveHint" style="color:#94a3b8;">本地自动保存已开启 · Ctrl+Enter 提交</span>
+      </div>
+
+      <div class="editor-area">
+        <div id="lineNumbers" class="line-numbers">1</div>
+        <textarea id="codeEditor" class="code-textarea" spellcheck="false"></textarea>
+      </div>
+
+      <div class="wb-drawer">
+        <div class="drawer-head">
+          <div style="display:flex;gap:6px;">
+            <button class="sub-tab active" id="drawerTabCustomBtn" onclick="switchDrawerTab('custom')">在线自测</button>
+            <button class="sub-tab" id="drawerTabJudgeBtn" onclick="switchDrawerTab('judge')">评测结果</button>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-sm" id="runCustomBtn" onclick="runCustomTest()">▶ 自测运行</button>
+            <button class="btn btn-sm btn-primary" id="submitCodeBtn" onclick="submitFormalCode()">🚀 提交评测</button>
+          </div>
+        </div>
+        <div class="drawer-body">
+          <div id="drawerCustomPanel" class="custom-io-grid">
+            <div>
+              <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">自定义测试输入 (stdin)</div>
+              <textarea id="customInputBox" placeholder="在此粘贴或输入测试数据..."></textarea>
+            </div>
+            <div>
+              <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;" id="customOutMeta">程序标准输出 (stdout)</div>
+              <div id="customOutputBox" class="custom-out-box">点击右上角「自测运行」查看输出与耗时...</div>
+            </div>
+          </div>
+
+          <div id="drawerJudgePanel" class="hidden">
+            <div id="judgeResultBox" style="font-size:13.5px;color:var(--text-muted);">提交代码后在此实时展示单点得分、耗时与内存矩阵。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. 提交记录视图 -->
+  <main id="view-submissions" class="container hidden">
+    <div class="card">
+      <div class="filter-bar">
+        <input type="text" id="subFilterProb" placeholder="按题号过滤（如 P1001）" style="min-width:160px;" />
+        <input type="text" id="subFilterUser" placeholder="按用户名过滤" style="min-width:160px;" />
+        <select id="subFilterStatus" onchange="loadSubmissions()">
+          <option value="">全部状态</option>
+          <option value="AC">AC (通过)</option>
+          <option value="WA">WA (答案错误)</option>
+          <option value="TLE">TLE (超时)</option>
+          <option value="MLE">MLE (超内存)</option>
+          <option value="RE">RE (运行错误)</option>
+          <option value="CE">CE (编译错误)</option>
+        </select>
+        <label style="font-size:13px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+          <input type="checkbox" id="subFilterMine" onchange="loadSubmissions()" /> 只看我的提交
+        </label>
+        <button class="btn btn-primary btn-sm" onclick="loadSubmissions()">查询</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#ID</th>
+              <th>用户</th>
+              <th>题目</th>
+              <th>语言</th>
+              <th>状态</th>
+              <th>OI 得分</th>
+              <th>最大耗时</th>
+              <th>峰值内存</th>
+              <th>提交时间</th>
+            </tr>
+          </thead>
+          <tbody id="submissionsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- 5. 全站排行榜视图 -->
+  <main id="view-leaderboard" class="container hidden">
+    <div class="card">
+      <h2 style="margin:0 0 12px;font-size:19px;">全站解题排行榜</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:80px">排名</th>
+              <th>选手昵称</th>
+              <th>账号</th>
+              <th>已通过题数 (AC)</th>
+              <th>累计提交</th>
+              <th>通过率</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboardTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- 登录 / 注册弹窗 -->
+  <div id="authModal" class="modal-backdrop">
+    <div class="modal-box sm">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <h3 id="authModalTitle" style="margin:0;">账号登录</h3>
+        <button class="btn btn-sm" onclick="closeAuthModal()">✕</button>
+      </div>
+      <div class="form-row">
+        <label>用户名</label>
+        <input type="text" id="authUsername" placeholder="请输入字母或数字账号" />
+      </div>
+      <div class="form-row hidden" id="authNickRow">
+        <label>姓名 / 昵称</label>
+        <input type="text" id="authNickname" placeholder="排行榜展示名称（选填）" />
+      </div>
+      <div class="form-row">
+        <label>密码</label>
+        <input type="password" id="authPassword" placeholder="请输入密码" onkeydown="if(event.key==='Enter')submitAuthForm()" />
+      </div>
+      <div id="authErrMsg" style="color:var(--wa);font-size:12.5px;margin-bottom:10px;"></div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button class="btn btn-primary" style="width:100%" onclick="submitAuthForm()" id="authSubmitBtn">登录</button>
+        <button class="btn" style="width:100%" onclick="toggleAuthMode()" id="authSwitchBtn">没有账号？立即注册</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 提交详情与源码查看弹窗 -->
+  <div id="subDetailModal" class="modal-backdrop">
+    <div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h3 id="sdTitle" style="margin:0;font-size:17px;">提交详情</h3>
+        <button class="btn btn-sm" onclick="closeSubDetailModal()">关闭</button>
+      </div>
+      <div id="sdBody"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

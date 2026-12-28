@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LiteOJ 教务与题库管理后台 (/ops)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <a class="brand" href="/">
+        <span>LiteOJ 教务控制台</span>
+        <span class="brand-badge">/ops</span>
+      </a>
+    </div>
+    <div class="topbar-right">
+      <a class="btn btn-sm" href="/">← 返回学生刷题前台</a>
+      <button class="btn btn-sm hidden" id="opsLogoutBtn" onclick="opsLogout()">退出管理会话</button>
+    </div>
+  </header>
+
+  <!-- 登录验证卡片 -->
+  <main id="opsLoginWrap" class="container" style="max-width:440px;margin-top:48px;">
+    <div class="card">
+      <h2 style="margin:0 0 8px;font-size:19px;">管理员鉴权登录</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--text-muted);">请输入 Render 环境变量中配置的 <code>OPS_TOKEN</code>（采用 HMAC-SHA256 无状态会话，容器休眠无需重登）。</p>
+      <div class="form-row">
+        <label>管理密钥 (OPS_TOKEN)</label>
+        <input type="password" id="opsTokenInput" placeholder="输入 OPS_TOKEN..." onkeydown="if(event.key==='Enter')opsDoLogin()" />
+      </div>
+      <div id="opsLoginErr" style="color:var(--wa);font-size:12.5px;margin-bottom:10px;"></div>
+      <button class="btn btn-primary" style="width:100%" onclick="opsDoLogin()">进入管理后台</button>
+    </div>
+  </main>
+
+  <!-- 管理主面板 -->
+  <main id="opsMainWrap" class="container hidden">
+    <!-- Neon 1GB 容量仪表盘 -->
+    <div class="card" style="margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+        <div style="flex:1;min-width:260px;">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+            <strong style="font-size:15px;">数据库存储与配额监控</strong>
+            <span id="stEngineBadge" class="badge diff-mid2">Neon PostgreSQL</span>
+            <span id="stStatsText" style="font-size:12.5px;color:var(--text-muted);"></span>
+          </div>
+          <div class="progress-track" style="height:9px;">
+            <div id="stUsageBar" class="progress-fill" style="width:1%"></div>
+          </div>
+          <div id="stDetailText" style="font-size:12px;color:var(--text-muted);margin-top:5px;"></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-sm" onclick="opsPurgeGuests()">清理全部临时游客</button>
+          <button class="btn btn-sm" onclick="opsCompactSubmissions()">压缩非 AC 历史冗余详情</button>
+          <button class="btn btn-sm" onclick="loadOpsOverview()">刷新水位</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 功能分区导航 -->
+    <div class="sub-tabs" style="margin-bottom:14px;">
+      <button class="nav-btn active" data-opstab="lists" onclick="switchOpsTab('lists')">题单管理</button>
+      <button class="nav-btn" data-opstab="problems" onclick="switchOpsTab('problems')">题库与测试点 / .zip 批量导入</button>
+      <button class="nav-btn" data-opstab="users" onclick="switchOpsTab('users')">学员账号与批量开号</button>
+      <button class="nav-btn" data-opstab="settings" onclick="switchOpsTab('settings')">系统与注册开关</button>
+    </div>
+
+    <!-- Tab 1: 题单管理 -->
+    <section id="opsTab-lists">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h3 style="margin:0;font-size:16px;">现有题单列表</h3>
+            <button class="btn btn-sm btn-primary" onclick="resetListForm()">+ 新建题单</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>编号</th>
+                  <th>题单名称</th>
+                  <th>分类</th>
+                  <th>题数</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="opsListsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 12px;font-size:16px;" id="listFormHeading">新建 / 编辑题单</h3>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div class="form-row">
+              <label>题单编号 (如 L04 / HW_WEEK1)</label>
+              <input type="text" id="lfId" placeholder="如 L04" />
+            </div>
+            <div class="form-row">
+              <label>分类标签</label>
+              <input type="text" id="lfCategory" value="专题训练" placeholder="如 课后作业 / 图论专题" />
+            </div>
+          </div>
+          <div class="form-row">
+            <label>题单标题</label>
+            <input type="text" id="lfTitle" placeholder="如 第四周课后强化：最短路与并查集" />
+          </div>
+          <div class="form-row">
+            <label>题单说明</label>
+            <textarea id="lfDesc" rows="2" placeholder="选填：本组题单训练目标或截止要求..."></textarea>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div class="form-row">
+              <label>排序权重 (越小越靠前)</label>
+              <input type="number" id="lfOrder" value="10" />
+            </div>
+            <div class="form-row">
+              <label>前台可见性</label>
+              <select id="lfPublic">
+                <option value="1">公开展示</option>
+                <option value="0">隐藏草稿</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <label>包含题号列表（按顺序逗号或空格分隔，点击下方题库标签可快速点选追加）</label>
+            <textarea id="lfProblemIds" rows="3" style="font-family:var(--font-mono);" placeholder="P1001, P1002, P1005"></textarea>
+          </div>
+          <div style="margin-bottom:12px;">
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:5px;">点选题库已有题目快速加入/移出题单：</div>
+            <div id="lfProblemPicker" style="display:flex;flex-wrap:wrap;gap:5px;max-height:120px;overflow-y:auto;"></div>
+          </div>
+          <button class="btn btn-primary" onclick="saveOpsList()">保存题单配置</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: 题库管理与 HydroOJ .zip 批量导入 -->
+    <section id="opsTab-problems" class="hidden">
+      <div class="card" style="margin-bottom:16px;background:#f8fafc;">
+        <h3 style="margin:0 0 6px;font-size:16px;">📦 HydroOJ / 标准题目压缩包 (.zip) 一键批量导入</h3>
+        <p style="margin:0 0 12px;font-size:12.5px;color:var(--text-muted);">
+          支持单题或多题目录结构（含 <code>problem.yaml</code>、<code>problem_zh.md</code>、<code>testdata/*.in/*.out</code> 及题解），导入后自动执行 <code>zlib</code> 压缩入库；可选填目标题单 ID 将整包题目自动编入题单。
+        </p>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+          <input type="file" id="zipFileInput" accept=".zip" />
+          <input type="text" id="zipTargetListId" placeholder="自动归入题单ID（选填，如 L05）" style="width:210px;" />
+          <input type="text" id="zipTargetListTitle" placeholder="新题单标题（选填）" style="width:200px;" />
+          <button class="btn btn-primary" onclick="uploadHydroZip()">开始批量导入</button>
+          <span id="zipImportMsg" style="font-size:13px;font-weight:600;"></span>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:42% 58%;gap:16px;align-items:start;">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h3 style="margin:0;font-size:16px;">题库列表</h3>
+            <button class="btn btn-sm btn-primary" onclick="resetProblemForm()">+ 手动新建题目</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>题号</th>
+                  <th>标题</th>
+                  <th>测试点</th>
+                  <th>压缩体积</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="opsProblemsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 12px;font-size:16px;">新建 / 编辑题目与测试数据</h3>
+          <div style="display:grid;grid-template-columns:120px 1fr 120px;gap:10px;">
+            <div class="form-row">
+              <label>题号 (ID)</label>
+              <input type="text" id="pfId" placeholder="P1006" />
+            </div>
+            <div class="form-row">
+              <label>题目标题</label>
+              <input type="text" id="pfTitle" placeholder="输入题目名称" />
+            </div>
+            <div class="form-row">
+              <label>难度</label>
+              <select id="pfDiff">
+                <option value="入门">入门</option>
+                <option value="普及-">普及-</option>
+                <option value="普及/提高-">普及/提高-</option>
+                <option value="提高+/省选-">提高+/省选-</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 110px 110px 100px;gap:10px;">
+            <div class="form-row">
+              <label>算法标签 (逗号分隔)</label>
+              <input type="text" id="pfTags" placeholder="贪心,排序" />
+            </div>
+            <div class="form-row">
+              <label>时限 (ms)</label>
+              <input type="number" id="pfTime" value="1000" />
+            </div>
+            <div class="form-row">
+              <label>内存 (MB)</label>
+              <input type="number" id="pfMem" value="128" />
+            </div>
+            <div class="form-row">
+              <label>公开状态</label>
+              <select id="pfPublic">
+                <option value="1">公开</option>
+                <option value="0">隐藏</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <label>题面 Markdown (支持 $...$ 与 $$...$$ LaTeX 公式)</label>
+            <textarea id="pfStatement" rows="6" placeholder="### 题目描述..."></textarea>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div class="form-row">
+              <label>样例输入</label>
+              <textarea id="pfSampleIn" rows="2" style="font-family:var(--font-mono);"></textarea>
+            </div>
+            <div class="form-row">
+              <label>样例输出</label>
+              <textarea id="pfSampleOut" rows="2" style="font-family:var(--font-mono);"></textarea>
+            </div>
+          </div>
+          <div class="form-row">
+            <label>题解与标程 Markdown (选填)</label>
+            <textarea id="pfSolution" rows="4" placeholder="### 解题思路..."></textarea>
+          </div>
+          <div style="margin-bottom:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <label style="font-size:12.5px;font-weight:600;color:var(--text-muted);">评测测试点 (.in / .out)</label>
+              <button class="btn btn-sm" onclick="addTestcaseEditorRow()">+ 添加测试点</button>
+            </div>
+            <div id="pfTestcasesBox"></div>
+          </div>
+          <button class="btn btn-primary" onclick="saveOpsProblem()">保存题目与压缩测试点</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: 学员账号与批量开号 -->
+    <section id="opsTab-users" class="hidden">
+      <div style="display:grid;grid-template-columns:360px 1fr;gap:16px;align-items:start;">
+        <div style="display:flex;flex-direction:column;gap:16px;">
+          <div class="card">
+            <h3 style="margin:0 0 10px;font-size:16px;">批量生成班级账号 (1~100)</h3>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="form-row">
+                <label>账号前缀</label>
+                <input type="text" id="buPrefix" value="stu26_" />
+              </div>
+              <div class="form-row">
+                <label>生成数量</label>
+                <input type="number" id="buCount" value="10" min="1" max="100" />
+              </div>
+              <div class="form-row">
+                <label>起始序号</label>
+                <input type="number" id="buStart" value="1" />
+              </div>
+              <div class="form-row">
+                <label>昵称前缀</label>
+                <input type="text" id="buNickPrefix" value="集训学员" />
+              </div>
+            </div>
+            <div class="form-row">
+              <label>统一初始密码（留空则自动随机生成 8 位一客一密）</label>
+              <input type="text" id="buUniformPwd" placeholder="留空自动生成随机密码" />
+            </div>
+            <button class="btn btn-primary" style="width:100%" onclick="opsBatchGenerateUsers()">立即批量开号</button>
+            <div id="buResultBox" class="hidden" style="margin-top:12px;">
+              <div style="display:flex;gap:8px;margin-bottom:6px;">
+                <button class="btn btn-sm" onclick="copyBatchCredentials()">一键复制名单</button>
+                <button class="btn btn-sm" onclick="downloadBatchCsv()">导出 CSV</button>
+              </div>
+              <textarea id="buResultText" rows="5" readonly style="width:100%;font-family:var(--font-mono);font-size:12px;"></textarea>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin:0 0 10px;font-size:16px;">单个创建账号</h3>
+            <div class="form-row"><label>用户名</label><input type="text" id="suUsername" /></div>
+            <div class="form-row"><label>姓名/昵称</label><input type="text" id="suNickname" /></div>
+            <div class="form-row"><label>初始密码</label><input type="text" id="suPassword" /></div>
+            <button class="btn" style="width:100%" onclick="opsCreateSingleUser()">创建账号</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="filter-bar">
+            <input type="text" id="userSearchInput" placeholder="搜索用户名或昵称..." oninput="loadOpsUsers()" />
+            <select id="userKindFilter" onchange="loadOpsUsers()">
+              <option value="all">全部账号</option>
+              <option value="formal">正式学员</option>
+              <option value="guest">临时访客</option>
+              <option value="disabled">已停用</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>账号 / 昵称</th>
+                  <th>身份</th>
+                  <th>AC / 提交</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="opsUsersTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: 系统与注册开关 -->
+    <section id="opsTab-settings" class="hidden">
+      <div class="card" style="max-width:640px;">
+        <h3 style="margin:0 0 14px;font-size:16px;">站点配置与访问权限策略</h3>
+        <div class="form-row">
+          <label>OJ 平台名称</label>
+          <input type="text" id="cfgSiteName" />
+        </div>
+        <div class="form-row">
+          <label>全站顶部公告条（留空则隐藏）</label>
+          <input type="text" id="cfgAnnouncement" />
+        </div>
+        <div class="form-row">
+          <label>公开自主注册开关</label>
+          <select id="cfgAllowReg">
+            <option value="1">开启 — 允许新学员自行注册账号</option>
+            <option value="0">关闭 — 仅允许教师后台开号导入</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label>免登游客体验开关</label>
+          <select id="cfgAllowGuest">
+            <option value="1">开启 — 允许一键生成临时访客提交代码</option>
+            <option value="0">关闭 — 必须登录正式账号才可自测与提交</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label>题解与标程查看策略</label>
+          <select id="cfgSolAcOnly">
+            <option value="0">随时公开 — 学员做题时可直接查看题解</option>
+            <option value="1">AC 后解锁 — 必须独立通过该题后才显示题解</option>
+          </select>
+        </div>
+        <button class="btn btn-primary" onclick="saveOpsSettings()">保存系统设置</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="/ops.js"></script>
+</body>
+</html>

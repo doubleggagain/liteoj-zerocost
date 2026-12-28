@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: liteoj-judge-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: OPS_TOKEN
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: JUDGE_CONCURRENCY
+        value: "1"
+      - key: TC_CACHE_MAX_MB
+        value: "64"
