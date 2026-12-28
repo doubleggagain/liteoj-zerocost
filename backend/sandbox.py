@@ -11,7 +11,8 @@ from typing import Any, Dict, List, Tuple
 
 from .config import settings
 
-# Block compile-time local file inclusion / assembly file leaks (#include "/etc/passwd", .incbin)
+PCH_DIR = "/opt/oj_pch"
+
 FORBIDDEN_CPP_PATTERNS = [
     (re.compile(r'#\s*include\s*[<"]\s*/'), '禁止在 #include 中引用绝对路径'),
     (re.compile(r'#\s*include\s*[<"][^>"]*\.\.'), '禁止在 #include 中使用父目录跳转 (..)'),
@@ -36,7 +37,7 @@ def check_cpp_source_safety(code: str) -> Tuple[bool, str]:
 
 
 def compile_source(lang: str, code: str, workdir: str) -> Tuple[bool, List[str], str]:
-    """Compile C++17 or syntax-check Python 3 inside an isolated temp directory."""
+    """Compile C++17 (using precompiled bits/stdc++.h.gch when available) or syntax-check Python 3."""
     if lang == "cpp17":
         ok, reason = check_cpp_source_safety(code)
         if not ok:
@@ -49,25 +50,33 @@ def compile_source(lang: str, code: str, workdir: str) -> Tuple[bool, List[str],
         def _compile_limits() -> None:
             import resource
 
-            as_bytes = 384 * 1024 * 1024
+            as_bytes = 512 * 1024 * 1024
             fsize_bytes = 24 * 1024 * 1024
+            # 8 true CPU seconds blocks template bombs while tolerating Render 0.1 vCPU wall-clock throttling
+            resource.setrlimit(resource.RLIMIT_CPU, (8, 9))
             resource.setrlimit(resource.RLIMIT_AS, (as_bytes, as_bytes))
             resource.setrlimit(resource.RLIMIT_FSIZE, (fsize_bytes, fsize_bytes))
 
+        gpp_cmd = ["g++"]
+        if os.path.exists(os.path.join(PCH_DIR, "bits", "stdc++.h.gch")):
+            gpp_cmd.extend(["-I", PCH_DIR])
+        gpp_cmd.extend(
+            [
+                "-O2",
+                "-std=c++17",
+                "-DONLINE_JUDGE",
+                "-fmax-errors=5",
+                "-fno-diagnostics-color",
+                src_path,
+                "-o",
+                bin_path,
+                "-lm",
+            ]
+        )
+
         try:
             proc = subprocess.run(
-                [
-                    "g++",
-                    "-O2",
-                    "-std=c++17",
-                    "-DONLINE_JUDGE",
-                    "-fmax-errors=5",
-                    "-fno-diagnostics-color",
-                    src_path,
-                    "-o",
-                    bin_path,
-                    "-lm",
-                ],
+                gpp_cmd,
                 cwd=workdir,
                 capture_output=True,
                 text=True,
@@ -94,7 +103,7 @@ def compile_source(lang: str, code: str, workdir: str) -> Tuple[bool, List[str],
                 cwd=workdir,
                 capture_output=True,
                 text=True,
-                timeout=5.0,
+                timeout=15.0,
                 env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"},
             )
         except subprocess.TimeoutExpired:
@@ -132,7 +141,7 @@ def run_single_case(
             f.write(input_data)
 
         cpu_limit_sec = max(1, math.ceil(time_limit_ms / 1000.0) + 1)
-        wall_limit_sec = max(5.0, (time_limit_ms / 1000.0) * 8.0)
+        wall_limit_sec = max(6.0, (time_limit_ms / 1000.0) * 12.0)
         overhead_mb = 64 if lang == "python3" else 48
         as_limit_bytes = (memory_limit_mb + overhead_mb) * 1024 * 1024
         fsize_limit_bytes = 32 * 1024 * 1024
@@ -157,7 +166,7 @@ def run_single_case(
             [sys.executable, wrapper_script, json.dumps(wrapper_cfg)],
             capture_output=True,
             text=True,
-            timeout=wall_limit_sec + 4.0,
+            timeout=wall_limit_sec + 5.0,
         )
 
         if not os.path.exists(metrics_path):
@@ -226,11 +235,6 @@ def judge_submission_sync(
     time_limit_ms: int,
     memory_limit_mb: int,
 ) -> Dict[str, Any]:
-    """
-    Compile once and evaluate all testcases sequentially.
-    Includes infinite-loop queue protection for Render 0.1 CPU: if 2 consecutive cases hit hard TLE,
-    remaining larger cases short-circuit as TLE so one while(1) bug never stalls the class queue.
-    """
     if not testcases:
         return {
             "status": "SE",
@@ -338,7 +342,6 @@ def run_custom_input_sync(
     time_limit_ms: int = 2000,
     memory_limit_mb: int = 128,
 ) -> Dict[str, Any]:
-    """Compile and run custom input online ('自测运行') without touching submission history."""
     workdir = tempfile.mkdtemp(prefix="oj_custom_")
     if os.geteuid() == 0:
         os.chmod(workdir, 0o755)

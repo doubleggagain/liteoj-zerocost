@@ -4,11 +4,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     JUDGE_CONCURRENCY=1 \
     TC_CACHE_DIR=/tmp/oj_tc_cache \
-    TC_CACHE_MAX_MB=64
+    TC_CACHE_MAX_MB=64 \
+    COMPILE_TIMEOUT_SEC=45.0
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends g++ libc6-dev && \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* && \
+    mkdir -p /opt/oj_pch/bits && \
+    HDR=$(find /usr/include -path "*/bits/stdc++.h" | head -n 1) && \
+    g++ -O2 -std=c++17 -DONLINE_JUDGE -fmax-errors=5 -fno-diagnostics-color -x c++-header "$HDR" -o /opt/oj_pch/bits/stdc++.h.gch && \
+    chmod -R 755 /opt/oj_pch
 
 WORKDIR /app
 

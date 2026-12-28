@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: liteoj-judge-api
+    name: liteoj-api
     runtime: docker
     plan: free
     region: singapore
@@ -17,3 +17,18 @@ services:
         value: "1"
       - key: TC_CACHE_MAX_MB
         value: "64"
+
+  - type: web
+    name: liteoj-web
+    runtime: static
+    staticPublishPath: ./frontend
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://liteoj-api.onrender.com/api/*
+      - type: rewrite
+        source: /ops/api/*
+        destination: https://liteoj-api.onrender.com/ops/api/*
+      - type: rewrite
+        source: /ops
+        destination: /ops.html
