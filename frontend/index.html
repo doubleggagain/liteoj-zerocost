@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LiteOJ - 零成本在线评测与题单训练平台</title>
-  <link rel="stylesheet" href="/styles.css" />
+  <title>LiteOJ - 零成本浏览器 Wasm 评测与题单训练平台</title>
+  <link rel="stylesheet" href="/styles.css?v=20261230a" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand-group">
       <a class="brand" onclick="navigate('problems')">
         <span id="siteNameText">LiteOJ</span>
-        <span class="brand-badge">C++17 / Py3</span>
+        <span class="brand-badge">Wasm C++17 / Py3</span>
       </a>
       <nav class="nav-links">
         <button class="nav-btn active" data-nav="problems" onclick="navigate('problems')">题库</button>
@@ -21,9 +21,9 @@
       </nav>
     </div>
     <div class="topbar-right">
-      <div id="enginePill" class="engine-pill waking" title="Render 评测后端实时探活状态">
+      <div id="enginePill" class="engine-pill ready" title="浏览器本地 WebAssembly 评测引擎状态（0 服务器排队）">
         <span class="dot"></span>
-        <span id="engineStatusText">引擎连接中...</span>
+        <span id="engineStatusText">本地 Wasm 待命</span>
       </div>
       <div id="authArea"></div>
       <a class="btn btn-sm" href="/ops" title="教师与题库管理后台">教务后台</a>
@@ -36,7 +36,7 @@
   <main id="view-problems" class="container">
     <div class="card">
       <div class="filter-bar">
-        <input type="text" id="probSearch" placeholder="搜索题号、标题或算法标签（如 P1005 / 最短路 / 二分）..." oninput="loadProblems()" />
+        <input type="text" id="probSearch" placeholder="搜索题号、标题或算法标签（如 T1002 / P1005 / 最短路 / 二分）..." oninput="loadProblems()" />
         <select id="probDiff" onchange="loadProblems()">
           <option value="">全部难度</option>
           <option value="入门">入门</option>
@@ -148,13 +148,16 @@
       <div class="wb-left-header">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
           <h1 class="wb-prob-title" id="wbTitle">P1001</h1>
-          <button class="btn btn-sm" onclick="navigate('problems')">题库列表</button>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn btn-sm btn-primary hidden" id="wbTeacherQuickBtn" onclick="switchWbTab('mysubs')">全班评测记录</button>
+            <button class="btn btn-sm" onclick="navigate('problems')">题库列表</button>
+          </div>
         </div>
         <div class="wb-meta-row" id="wbMetaRow"></div>
         <div class="sub-tabs">
           <button class="sub-tab active" data-wbtab="statement" onclick="switchWbTab('statement')">题目描述</button>
           <button class="sub-tab" data-wbtab="solution" onclick="switchWbTab('solution')">题解与标程</button>
-          <button class="sub-tab" data-wbtab="mysubs" onclick="switchWbTab('mysubs')">本题提交</button>
+          <button class="sub-tab" data-wbtab="mysubs" id="wbSubsTabBtn" onclick="switchWbTab('mysubs')">本题提交</button>
         </div>
       </div>
       <div class="wb-left-body">
@@ -186,6 +189,25 @@
         </div>
 
         <div id="wbTabMysubs" class="hidden">
+          <div id="wbTeacherControls" class="hidden">
+            <div id="wbTeacherStats" class="teacher-stats-strip"></div>
+            <div class="teacher-filter-row">
+              <input type="text" id="wbSubUserFilter" placeholder="按学生姓名或账号搜索..." style="flex:1;min-width:150px;" oninput="loadProblemSubmissionsPanel()" />
+              <select id="wbSubStatusFilter" onchange="loadProblemSubmissionsPanel()">
+                <option value="">全部状态</option>
+                <option value="AC">AC (通过)</option>
+                <option value="WA">WA (答案错误)</option>
+                <option value="TLE">TLE (超时)</option>
+                <option value="MLE">MLE (超内存)</option>
+                <option value="RE">RE (运行错误)</option>
+                <option value="CE">CE (编译错误)</option>
+              </select>
+              <label style="font-size:12.5px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                <input type="checkbox" id="wbSubLatestOnly" onchange="renderCachedProblemSubmissions()" /> 每人最新
+              </label>
+              <button class="btn btn-sm" onclick="loadProblemSubmissionsPanel()">刷新</button>
+            </div>
+          </div>
           <div id="wbMySubsList"></div>
         </div>
       </div>
@@ -195,12 +217,12 @@
       <div class="editor-toolbar">
         <div style="display:flex;align-items:center;gap:10px;">
           <select id="langSelect" onchange="onLangChange()">
-            <option value="cpp17">C++17 (g++ -O2)</option>
-            <option value="python3">Python 3.11</option>
+            <option value="cpp17">C++17 (本地 Clang 22 Wasm -O2)</option>
+            <option value="python3">Python 3 (本地 Pyodide Wasm)</option>
           </select>
           <button class="btn btn-sm" style="background:#262c3a;color:#e2e8f0;border-color:#384152;" onclick="resetCodeTemplate()">重置模板</button>
         </div>
-        <span id="autoSaveHint" style="color:#94a3b8;">本地自动保存已开启 · Ctrl+Enter 提交</span>
+        <span id="autoSaveHint" style="color:#94a3b8;">本地 Wasm 0 排队评测 · Ctrl+Enter 提交</span>
       </div>
 
       <div class="editor-area">
@@ -211,28 +233,28 @@
       <div class="wb-drawer">
         <div class="drawer-head">
           <div style="display:flex;gap:6px;">
-            <button class="sub-tab active" id="drawerTabCustomBtn" onclick="switchDrawerTab('custom')">在线自测</button>
+            <button class="sub-tab active" id="drawerTabCustomBtn" onclick="switchDrawerTab('custom')">本地自测</button>
             <button class="sub-tab" id="drawerTabJudgeBtn" onclick="switchDrawerTab('judge')">评测结果</button>
           </div>
           <div style="display:flex;gap:8px;">
-            <button class="btn btn-sm" id="runCustomBtn" onclick="runCustomTest()">▶ 自测运行</button>
-            <button class="btn btn-sm btn-primary" id="submitCodeBtn" onclick="submitFormalCode()">🚀 提交评测</button>
+            <button class="btn btn-sm" id="runCustomBtn" onclick="runCustomTest()">▶ 本地自测</button>
+            <button class="btn btn-sm btn-primary" id="submitCodeBtn" onclick="submitFormalCode()">🚀 本地评测并提交</button>
           </div>
         </div>
         <div class="drawer-body">
           <div id="drawerCustomPanel" class="custom-io-grid">
             <div>
-              <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">自定义测试输入 (stdin)</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">自定义测试输入 (stdin，仅在本地运行)</div>
               <textarea id="customInputBox" placeholder="在此粘贴或输入测试数据..."></textarea>
             </div>
             <div>
               <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;" id="customOutMeta">程序标准输出 (stdout)</div>
-              <div id="customOutputBox" class="custom-out-box">点击右上角「自测运行」查看输出与耗时...</div>
+              <div id="customOutputBox" class="custom-out-box">点击右上角「本地自测」在浏览器内直接编译运行...</div>
             </div>
           </div>
 
           <div id="drawerJudgePanel" class="hidden">
-            <div id="judgeResultBox" style="font-size:13.5px;color:var(--text-muted);">提交代码后在此实时展示单点得分、耗时与内存矩阵。</div>
+            <div id="judgeResultBox" style="font-size:13.5px;color:var(--text-muted);">点击「本地评测并提交」将在浏览器本地跑完所有预载测试点并自动归档至教师后台。</div>
           </div>
         </div>
       </div>
@@ -243,8 +265,8 @@
   <main id="view-submissions" class="container hidden">
     <div class="card">
       <div class="filter-bar">
-        <input type="text" id="subFilterProb" placeholder="按题号过滤（如 P1001）" style="min-width:160px;" />
-        <input type="text" id="subFilterUser" placeholder="按用户名过滤" style="min-width:160px;" />
+        <input type="text" id="subFilterProb" placeholder="按题号过滤（如 T1002 / P1001）" style="min-width:170px;" />
+        <input type="text" id="subFilterUser" placeholder="按学生姓名或用户名过滤" style="min-width:180px;" />
         <select id="subFilterStatus" onchange="loadSubmissions()">
           <option value="">全部状态</option>
           <option value="AC">AC (通过)</option>
@@ -310,7 +332,7 @@
         <button class="btn btn-sm" onclick="closeAuthModal()">✕</button>
       </div>
       <div class="form-row">
-        <label>用户名</label>
+        <label>用户名（支持学生或教师账号）</label>
         <input type="text" id="authUsername" placeholder="请输入字母或数字账号" />
       </div>
       <div class="form-row hidden" id="authNickRow">
@@ -329,8 +351,8 @@
     </div>
   </div>
 
-  <!-- 提交详情与源码查看弹窗 -->
-  <div id="subDetailModal" class="modal-backdrop">
+  <!-- 提交详情、源码与各个测试点输入/输出/期望核查弹窗 -->
+  <div id="subDetailModal" class="modal-backdrop" onclick="if(event.target===this)closeSubDetailModal()">
     <div class="modal-box">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h3 id="sdTitle" style="margin:0;font-size:17px;">提交详情</h3>
@@ -340,6 +362,7 @@
     </div>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/wasm_judge.js?v=20261230a"></script>
+  <script src="/app.js?v=20261230a"></script>
 </body>
 </html>

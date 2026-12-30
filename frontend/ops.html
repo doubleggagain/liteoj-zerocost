@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LiteOJ 教务与题库管理后台 (/ops)</title>
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v=20261230a" />
 </head>
 <body>
   <header class="topbar">
@@ -15,7 +15,7 @@
       </a>
     </div>
     <div class="topbar-right">
-      <a class="btn btn-sm" href="/">← 返回学生刷题前台</a>
+      <a class="btn btn-sm" href="/">← 返回刷题与教师审阅前台</a>
       <button class="btn btn-sm hidden" id="opsLogoutBtn" onclick="opsLogout()">退出管理会话</button>
     </div>
   </header>
@@ -52,7 +52,7 @@
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-sm" onclick="opsPurgeGuests()">清理全部临时游客</button>
-          <button class="btn btn-sm" onclick="opsCompactSubmissions()">压缩非 AC 历史冗余详情</button>
+          <button class="btn btn-sm" onclick="opsCompactSubmissions()">压缩非 AC 历史测试点快照</button>
           <button class="btn btn-sm" onclick="loadOpsOverview()">刷新水位</button>
         </div>
       </div>
@@ -62,7 +62,7 @@
     <div class="sub-tabs" style="margin-bottom:14px;">
       <button class="nav-btn active" data-opstab="lists" onclick="switchOpsTab('lists')">题单管理</button>
       <button class="nav-btn" data-opstab="problems" onclick="switchOpsTab('problems')">题库与测试点 / .zip 批量导入</button>
-      <button class="nav-btn" data-opstab="users" onclick="switchOpsTab('users')">学员账号与批量开号</button>
+      <button class="nav-btn" data-opstab="users" onclick="switchOpsTab('users')">教师 / 学员账号管理</button>
       <button class="nav-btn" data-opstab="settings" onclick="switchOpsTab('settings')">系统与注册开关</button>
     </div>
 
@@ -140,7 +140,7 @@
     <!-- Tab 2: 题库管理与 HydroOJ .zip 批量导入 -->
     <section id="opsTab-problems" class="hidden">
       <div class="card" style="margin-bottom:16px;background:#f8fafc;">
-        <h3 style="margin:0 0 6px;font-size:16px;">📦 HydroOJ / 标准题目压缩包 (.zip) 一键批量导入</h3>
+        <h3 style="margin:0 0 6px;font-size:16px;">HydroOJ / 标准题目压缩包 (.zip) 一键批量导入</h3>
         <p style="margin:0 0 12px;font-size:12.5px;color:var(--text-muted);">
           支持单题或多题目录结构（含 <code>problem.yaml</code>、<code>problem_zh.md</code>、<code>testdata/*.in/*.out</code> 及题解），导入后自动执行 <code>zlib</code> 压缩入库；可选填目标题单 ID 将整包题目自动编入题单。
         </p>
@@ -247,12 +247,27 @@
       </div>
     </section>
 
-    <!-- Tab 3: 学员账号与批量开号 -->
+    <!-- Tab 3: 教师与学员账号管理 -->
     <section id="opsTab-users" class="hidden">
       <div style="display:grid;grid-template-columns:360px 1fr;gap:16px;align-items:start;">
         <div style="display:flex;flex-direction:column;gap:16px;">
           <div class="card">
-            <h3 style="margin:0 0 10px;font-size:16px;">批量生成班级账号 (1~100)</h3>
+            <h3 style="margin:0 0 10px;font-size:16px;">单个创建教师 / 学员账号</h3>
+            <div class="form-row">
+              <label>账号身份</label>
+              <select id="suRole">
+                <option value="teacher">任课教师（前台打开任意题目可审阅全班代码与各点 IO）</option>
+                <option value="student">正式学员</option>
+              </select>
+            </div>
+            <div class="form-row"><label>用户名</label><input type="text" id="suUsername" placeholder="如 teacher_zou" /></div>
+            <div class="form-row"><label>姓名 / 昵称</label><input type="text" id="suNickname" placeholder="如 邹老师" /></div>
+            <div class="form-row"><label>初始密码</label><input type="text" id="suPassword" placeholder="至少 4 位字符" /></div>
+            <button class="btn btn-primary" style="width:100%" onclick="opsCreateSingleUser()">创建账号</button>
+          </div>
+
+          <div class="card">
+            <h3 style="margin:0 0 10px;font-size:16px;">批量生成班级学员账号 (1~100)</h3>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div class="form-row">
                 <label>账号前缀</label>
@@ -275,7 +290,7 @@
               <label>统一初始密码（留空则自动随机生成 8 位一客一密）</label>
               <input type="text" id="buUniformPwd" placeholder="留空自动生成随机密码" />
             </div>
-            <button class="btn btn-primary" style="width:100%" onclick="opsBatchGenerateUsers()">立即批量开号</button>
+            <button class="btn" style="width:100%" onclick="opsBatchGenerateUsers()">立即批量开号</button>
             <div id="buResultBox" class="hidden" style="margin-top:12px;">
               <div style="display:flex;gap:8px;margin-bottom:6px;">
                 <button class="btn btn-sm" onclick="copyBatchCredentials()">一键复制名单</button>
@@ -284,14 +299,6 @@
               <textarea id="buResultText" rows="5" readonly style="width:100%;font-family:var(--font-mono);font-size:12px;"></textarea>
             </div>
           </div>
-
-          <div class="card">
-            <h3 style="margin:0 0 10px;font-size:16px;">单个创建账号</h3>
-            <div class="form-row"><label>用户名</label><input type="text" id="suUsername" /></div>
-            <div class="form-row"><label>姓名/昵称</label><input type="text" id="suNickname" /></div>
-            <div class="form-row"><label>初始密码</label><input type="text" id="suPassword" /></div>
-            <button class="btn" style="width:100%" onclick="opsCreateSingleUser()">创建账号</button>
-          </div>
         </div>
 
         <div class="card">
@@ -299,6 +306,7 @@
             <input type="text" id="userSearchInput" placeholder="搜索用户名或昵称..." oninput="loadOpsUsers()" />
             <select id="userKindFilter" onchange="loadOpsUsers()">
               <option value="all">全部账号</option>
+              <option value="teacher">任课教师</option>
               <option value="formal">正式学员</option>
               <option value="guest">临时访客</option>
               <option value="disabled">已停用</option>
@@ -346,14 +354,14 @@
           <label>免登游客体验开关</label>
           <select id="cfgAllowGuest">
             <option value="1">开启 — 允许一键生成临时访客提交代码</option>
-            <option value="0">关闭 — 必须登录正式账号才可自测与提交</option>
+            <option value="0">关闭 — 必须登录正式账号才可提交</option>
           </select>
         </div>
         <div class="form-row">
           <label>题解与标程查看策略</label>
           <select id="cfgSolAcOnly">
             <option value="0">随时公开 — 学员做题时可直接查看题解</option>
-            <option value="1">AC 后解锁 — 必须独立通过该题后才显示题解</option>
+            <option value="1">AC 后解锁 — 学员必须独立通过该题后才显示题解（教师不受限）</option>
           </select>
         </div>
         <button class="btn btn-primary" onclick="saveOpsSettings()">保存系统设置</button>
@@ -361,6 +369,6 @@
     </section>
   </main>
 
-  <script src="/ops.js"></script>
+  <script src="/ops.js?v=20261230a"></script>
 </body>
 </html>

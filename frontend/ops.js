@@ -92,7 +92,7 @@ async function loadOpsOverview() {
   const data = await opsFetch("/ops/api/overview");
   const st = data.storage;
   document.getElementById("stEngineBadge").textContent = st.engine;
-  document.getElementById("stStatsText").textContent = `题库 ${st.problems_count} 题 (${st.total_testcases} 测试点) · 学员 ${st.users_count} 人 · 累计提交 ${st.submissions_count} 次`;
+  document.getElementById("stStatsText").textContent = `题库 ${st.problems_count} 题 (${st.total_testcases} 测试点) · 账号 ${st.users_count} 个 · 累计提交 ${st.submissions_count} 次`;
   document.getElementById("stUsageBar").style.width = `${Math.max(1, Math.min(100, st.usage_percent))}%`;
   document.getElementById("stDetailText").textContent = `已用容量 ${st.db_mib} MiB / ${st.neon_free_limit_mib} MiB (${st.usage_percent}%) · 测试点 zlib 压缩后 ${st.testcases_compressed_mib} MiB (原始 ${st.testcases_raw_mib} MiB)`;
 
@@ -128,6 +128,7 @@ async function opsPurgeGuests() {
 }
 
 async function opsCompactSubmissions() {
+  if (!confirm("该操作会清空历史非 AC 记录中的单点输入/输出快照以回收数据库空间（源码仍保留）。确定执行？")) return;
   const res = await opsFetch("/ops/api/compact-submissions", { method: "POST" });
   alert(`已压缩 ${res.compacted_rows} 条非 AC 历史提交冗余详情`);
   loadOpsOverview();
@@ -174,11 +175,10 @@ function renderProblemPicker() {
   const box = document.getElementById("lfProblemPicker");
   const selected = new Set(parseCurrentPickerIds());
   box.innerHTML = allOpsProblems
+    .slice(0, 200)
     .map((p) => {
       const active = selected.has(p.id);
-      const style = active
-        ? "background:var(--primary);color:#fff;border-color:var(--primary);"
-        : "";
+      const style = active ? "background:var(--primary);color:#fff;border-color:var(--primary);" : "";
       return `<button type="button" class="btn btn-sm" style="${style}" onclick="toggleProblemInList('${esc(p.id)}')">${esc(p.id)} ${esc(p.title.slice(0, 10))}</button>`;
     })
     .join("");
@@ -387,7 +387,7 @@ async function uploadHydroZip() {
   }
 }
 
-/* Tab 3: Users & Batch Generator */
+/* Tab 3: Teachers, Students & Batch Generator */
 async function loadOpsUsers() {
   const q = document.getElementById("userSearchInput").value.trim();
   const kind = document.getElementById("userKindFilter").value;
@@ -395,9 +395,17 @@ async function loadOpsUsers() {
   const tbody = document.getElementById("opsUsersTbody");
   tbody.innerHTML = (data.users || [])
     .map((u) => {
-      const roleTag = u.is_guest ? `<span class="tag-chip">访客</span>` : `<span class="badge diff-easy">学员</span>`;
+      const isTeacher = u.role === "teacher" || u.role === "admin";
+      const roleTag = isTeacher
+        ? `<span class="badge diff-hard">教师</span>`
+        : u.is_guest
+        ? `<span class="tag-chip">访客</span>`
+        : `<span class="badge diff-easy">学员</span>`;
       const stTag = u.disabled ? `<span class="badge verdict-WA">已停用</span>` : `<span class="badge verdict-AC">正常</span>`;
       const toggleLabel = u.disabled ? "启用" : "停用";
+      const roleSwitchBtn = `<button class="btn btn-sm" onclick="opsSwitchUserRole(${u.id}, '${isTeacher ? "student" : "teacher"}')">${
+        isTeacher ? "设为学员" : "设为教师"
+      }</button>`;
       return `
         <tr>
           <td>${u.id}</td>
@@ -405,7 +413,8 @@ async function loadOpsUsers() {
           <td>${roleTag}</td>
           <td style="font-family:var(--font-mono);">${u.solved_count} / ${u.submit_count}</td>
           <td>${stTag}</td>
-          <td>
+          <td style="display:flex;flex-wrap:wrap;gap:5px;">
+            ${roleSwitchBtn}
             <button class="btn btn-sm" onclick="opsResetUserPwd(${u.id}, '${esc(u.username)}')">重置密码</button>
             <button class="btn btn-sm" onclick="opsToggleUser(${u.id}, ${u.disabled ? 0 : 1})">${toggleLabel}</button>
             <button class="btn btn-sm btn-danger" onclick="opsDeleteUser(${u.id}, '${esc(u.username)}')">删除</button>
@@ -417,6 +426,7 @@ async function loadOpsUsers() {
 }
 
 async function opsCreateSingleUser() {
+  const role = document.getElementById("suRole").value;
   const username = document.getElementById("suUsername").value.trim();
   const nickname = document.getElementById("suNickname").value.trim();
   const password = document.getElementById("suPassword").value;
@@ -424,16 +434,25 @@ async function opsCreateSingleUser() {
   try {
     await opsFetch("/ops/api/users/create", {
       method: "POST",
-      body: JSON.stringify({ username, nickname, password }),
+      body: JSON.stringify({ username, nickname, password, role }),
     });
     document.getElementById("suUsername").value = "";
     document.getElementById("suNickname").value = "";
     document.getElementById("suPassword").value = "";
     loadOpsUsers();
     loadOpsOverview();
+    alert(`已创建${role === "teacher" ? "任课教师" : "学员"}账号：${username}`);
   } catch (err) {
     alert(err.message);
   }
+}
+
+async function opsSwitchUserRole(uid, nextRole) {
+  await opsFetch(`/ops/api/users/${uid}/update`, {
+    method: "POST",
+    body: JSON.stringify({ role: nextRole }),
+  });
+  loadOpsUsers();
 }
 
 async function opsBatchGenerateUsers() {

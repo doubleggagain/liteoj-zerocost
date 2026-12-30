@@ -52,7 +52,7 @@ async def lifespan(app: FastAPI):
         close_db_pool()
 
 
-app = FastAPI(title="LiteOJ Zero-Cost API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="LiteOJ Zero-Cost Wasm-Judge API", version="2.0.0", lifespan=lifespan)
 
 origins = (
     ["*"]
@@ -93,6 +93,29 @@ class SubmitReq(BaseModel):
     code: str = Field(..., min_length=1, max_length=65536)
 
 
+class WasmCaseDetailReq(BaseModel):
+    case: int = Field(..., ge=1, le=200)
+    status: str = Field(..., pattern="^(AC|WA|TLE|MLE|RE|OLE|CE|SE)$")
+    time_ms: int = Field(default=0, ge=0, le=300000)
+    memory_kb: int = Field(default=0, ge=0, le=4194304)
+    input: str = Field(default="")
+    actual: str = Field(default="")
+    expected: str = Field(default="")
+    stderr: str = Field(default="")
+
+
+class SubmitWasmReq(BaseModel):
+    problem_id: str = Field(..., min_length=1, max_length=32)
+    lang: str = Field(..., pattern="^(cpp17|python3)$")
+    code: str = Field(..., min_length=1, max_length=65536)
+    status: str = Field(..., pattern="^(AC|WA|TLE|MLE|RE|OLE|CE|SE)$")
+    score: int = Field(..., ge=0, le=100)
+    time_ms: int = Field(default=0, ge=0, le=300000)
+    memory_kb: int = Field(default=0, ge=0, le=4194304)
+    compile_msg: str = Field(default="", max_length=12000)
+    details: List[WasmCaseDetailReq] = Field(default_factory=list, max_length=200)
+
+
 class OpsLoginReq(BaseModel):
     ops_token: str
 
@@ -109,6 +132,7 @@ class OpsCreateUserReq(BaseModel):
     username: str = Field(..., min_length=2, max_length=32)
     nickname: str = Field(default="", max_length=32)
     password: str = Field(..., min_length=4, max_length=64)
+    role: str = Field(default="student", pattern="^(student|teacher)$")
 
 
 class OpsBatchUsersReq(BaseModel):
@@ -124,6 +148,7 @@ class OpsUpdateUserReq(BaseModel):
     nickname: Optional[str] = None
     new_password: Optional[str] = None
     disabled: Optional[int] = None
+    role: Optional[str] = Field(default=None, pattern="^(student|teacher)$")
 
 
 class TestcaseItem(BaseModel):
@@ -160,6 +185,24 @@ class OpsProblemListSaveReq(BaseModel):
 
 # ------------------------- Helper Utilities -------------------------
 
+def _is_teacher_or_admin(user: Optional[Dict[str, Any]], x_ops_token: Optional[str] = None) -> bool:
+    if user and user.get("role") in ("teacher", "admin"):
+        return True
+    if x_ops_token:
+        try:
+            return bool(require_ops(x_ops_token=x_ops_token))
+        except HTTPException:
+            return False
+    return False
+
+
+def _truncate_audit_text(text: str, limit: int = 4096) -> str:
+    s = str(text or "")
+    if len(s) <= limit:
+        return s
+    return s[:limit] + f"\n... [总长 {len(s)} 字符，仅归档前 {limit} 字符]"
+
+
 def _get_user_problem_progress(user_id: int) -> Dict[str, Dict[str, Any]]:
     rows = fetch_all(
         """
@@ -187,6 +230,7 @@ def _get_user_problem_progress(user_id: int) -> Dict[str, Dict[str, Any]]:
 def api_health():
     return {
         "ok": True,
+        "mode": "browser-wasm",
         "engine": "postgres" if settings.is_postgres else "sqlite",
         "instance": settings.instance_id,
     }
@@ -198,6 +242,7 @@ def api_bootstrap(user: Optional[Dict[str, Any]] = Depends(get_optional_user)):
     return {
         "site_name": cfg.get("site_name", "LiteOJ"),
         "announcement": cfg.get("announcement", ""),
+        "judge_mode": "browser_wasm",
         "auth_policy": {
             "allow_register": cfg.get("allow_register", "1") == "1",
             "allow_guest": cfg.get("allow_guest", "1") == "1",
@@ -309,6 +354,7 @@ def api_list_problems(
 def api_get_problem(
     problem_id: str,
     user: Optional[Dict[str, Any]] = Depends(get_optional_user),
+    x_ops_token: Optional[str] = Header(default=None),
 ):
     row = fetch_one(
         """
@@ -324,6 +370,7 @@ def api_get_problem(
 
     cfg = get_all_settings()
     ac_only = cfg.get("solution_after_ac_only", "0") == "1"
+    is_teacher = _is_teacher_or_admin(user, x_ops_token)
     user_status = ""
     user_best_score = 0
     if user:
@@ -332,7 +379,7 @@ def api_get_problem(
         user_best_score = prog.get("best_score", 0)
 
     solution_locked = False
-    if ac_only and user_status != "AC":
+    if ac_only and user_status != "AC" and not is_teacher:
         solution_locked = True
         row["solution_md"] = ""
 
@@ -340,6 +387,48 @@ def api_get_problem(
     row["user_best_score"] = user_best_score
     row["solution_locked"] = solution_locked
     return row
+
+
+@app.get("/api/problems/{problem_id}/testcases")
+def api_get_problem_testcases_for_wasm(
+    problem_id: str,
+    have_sha256: str = "",
+):
+    """Silent preload endpoint for browser-side WebAssembly local judging (with SHA-256 conditional cache check)."""
+    prob = fetch_one(
+        "SELECT id, time_limit_ms, memory_limit_mb FROM problems WHERE id = %s AND is_public = 1",
+        (problem_id,),
+    )
+    if not prob:
+        raise HTTPException(status_code=404, detail="题目不存在或未公开")
+
+    meta = fetch_one(
+        "SELECT sha256, tc_count FROM problem_testcases WHERE problem_id = %s",
+        (problem_id,),
+    )
+    sha = meta["sha256"] if meta else ""
+    tc_count = int(meta["tc_count"]) if meta else 0
+
+    if sha and have_sha256.strip() and have_sha256.strip() == sha:
+        return {
+            "problem_id": problem_id,
+            "sha256": sha,
+            "not_modified": True,
+            "tc_count": tc_count,
+            "time_limit_ms": int(prob["time_limit_ms"]),
+            "memory_limit_mb": int(prob["memory_limit_mb"]),
+        }
+
+    testcases = load_testcases_cached(problem_id)
+    return {
+        "problem_id": problem_id,
+        "sha256": sha,
+        "not_modified": False,
+        "tc_count": len(testcases),
+        "time_limit_ms": int(prob["time_limit_ms"]),
+        "memory_limit_mb": int(prob["memory_limit_mb"]),
+        "testcases": testcases,
+    }
 
 
 # ------------------------- Problem Lists (题单) APIs -------------------------
@@ -410,17 +499,14 @@ def api_get_problem_list_detail(
         (list_id,),
     )
     progress = _get_user_problem_progress(int(user["id"])) if user else {}
-    pids = []
     solved_cnt = 0
     for p in problems:
-        pids.append(p["id"])
         up = progress.get(p["id"], {})
         p["user_status"] = up.get("status", "")
         p["user_best_score"] = up.get("best_score", 0)
         if p["user_status"] == "AC":
             solved_cnt += 1
 
-    # Compute per-sheet completion leaderboard across active students
     board_rows = fetch_all(
         """
         SELECT u.id AS user_id,
@@ -478,7 +564,75 @@ def api_get_problem_list_detail(
     }
 
 
-# ------------------------- Online Self-Test & Formal Judge APIs -------------------------
+# ------------------------- Browser Wasm Submit & Legacy Fallback APIs -------------------------
+
+@app.post("/api/submit-wasm")
+def api_submit_wasm(req: SubmitWasmReq, user: Dict[str, Any] = Depends(require_user)):
+    """Store browser-executed WebAssembly judge verdict, student source code, and per-testcase IO audit trail."""
+    if len(req.code.encode("utf-8")) > settings.max_source_bytes:
+        raise HTTPException(status_code=400, detail="代码长度超出 64 KB 限制")
+    prob = fetch_one(
+        "SELECT id, solution_md FROM problems WHERE id = %s AND is_public = 1",
+        (req.problem_id,),
+    )
+    if not prob:
+        raise HTTPException(status_code=404, detail="题目不存在")
+
+    sanitized_details = []
+    for item in req.details:
+        entry: Dict[str, Any] = {
+            "case": int(item.case),
+            "status": item.status,
+            "time_ms": int(item.time_ms),
+            "memory_kb": int(item.memory_kb),
+            "input": _truncate_audit_text(item.input, 4096),
+            "actual": _truncate_audit_text(item.actual, 4096),
+            "expected": _truncate_audit_text(item.expected, 4096),
+        }
+        if item.stderr:
+            entry["stderr"] = _truncate_audit_text(item.stderr, 1024)
+        sanitized_details.append(entry)
+
+    sub_id = insert_returning_id(
+        """
+        INSERT INTO submissions
+        (user_id, username, problem_id, lang, code, status, score, time_ms, memory_kb, compile_msg, details_json)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            int(user["id"]),
+            user["username"],
+            req.problem_id,
+            req.lang,
+            req.code,
+            req.status,
+            int(req.score),
+            int(req.time_ms),
+            int(req.memory_kb),
+            _truncate_audit_text(req.compile_msg, 8000),
+            json.dumps(sanitized_details, ensure_ascii=False),
+        ),
+    )
+
+    worker._refresh_stats(int(user["id"]), req.problem_id)
+    updated_user = fetch_one(
+        "SELECT id, username, nickname, role, is_guest, solved_count, submit_count FROM users WHERE id = %s",
+        (int(user["id"]),),
+    )
+    updated_prob = fetch_one(
+        "SELECT accepted_count, submit_count FROM problems WHERE id = %s",
+        (req.problem_id,),
+    )
+    return {
+        "ok": True,
+        "submission_id": sub_id,
+        "status": req.status,
+        "score": req.score,
+        "user": updated_user,
+        "problem_stats": updated_prob,
+        "unlocked_solution_md": prob["solution_md"] if req.status == "AC" else "",
+    }
+
 
 @app.post("/api/run")
 async def api_run_custom(req: RunCustomReq, user: Dict[str, Any] = Depends(require_user)):
@@ -520,7 +674,7 @@ def api_list_submissions(
     username: str = "",
     status: str = "",
     mine: int = 0,
-    limit: int = Query(default=40, ge=1, le=100),
+    limit: int = Query(default=60, ge=1, le=200),
     user: Optional[Dict[str, Any]] = Depends(get_optional_user),
 ):
     clauses = ["1=1"]
@@ -529,8 +683,9 @@ def api_list_submissions(
         clauses.append("s.problem_id = %s")
         params.append(problem_id.strip())
     if username.strip():
-        clauses.append("s.username = %s")
-        params.append(username.strip())
+        pat = f"%{username.strip()}%"
+        clauses.append("(s.username LIKE %s OR COALESCE(u.nickname, '') LIKE %s)")
+        params.extend([pat, pat])
     if status.strip():
         clauses.append("s.status = %s")
         params.append(status.strip())
@@ -544,7 +699,8 @@ def api_list_submissions(
     where_sql = " AND ".join(clauses)
     rows = fetch_all(
         f"""
-        SELECT s.id, s.user_id, s.username, u.nickname, s.problem_id, p.title AS problem_title,
+        SELECT s.id, s.user_id, s.username, u.nickname, COALESCE(u.role, 'student') AS user_role,
+               COALESCE(u.is_guest, 0) AS is_guest, s.problem_id, p.title AS problem_title,
                s.lang, s.status, s.score, s.time_ms, s.memory_kb, s.created_at
         FROM submissions s
         LEFT JOIN users u ON u.id = s.user_id
@@ -566,34 +722,49 @@ def api_get_submission(
 ):
     row = fetch_one(
         """
-        SELECT id, user_id, username, problem_id, lang, code, status, score,
-               time_ms, memory_kb, compile_msg, details_json, created_at
-        FROM submissions
-        WHERE id = %s
+        SELECT s.id, s.user_id, s.username, COALESCE(u.nickname, s.username) AS nickname,
+               s.problem_id, COALESCE(p.title, '') AS problem_title,
+               s.lang, s.code, s.status, s.score,
+               s.time_ms, s.memory_kb, s.compile_msg, s.details_json, s.created_at
+        FROM submissions s
+        LEFT JOIN users u ON u.id = s.user_id
+        LEFT JOIN problems p ON p.id = s.problem_id
+        WHERE s.id = %s
         """,
         (sub_id,),
     )
     if not row:
         raise HTTPException(status_code=404, detail="提交记录不存在")
 
-    is_admin = False
-    if x_ops_token:
-        try:
-            is_admin = require_ops(x_ops_token=x_ops_token)
-        except HTTPException:
-            is_admin = False
+    is_teacher = _is_teacher_or_admin(user, x_ops_token)
+    is_owner = user is not None and int(user["id"]) == int(row["user_id"])
+    can_view_code = is_teacher or is_owner
+    can_view_case_io = is_teacher
 
-    can_view_code = is_admin or (user is not None and int(user["id"]) == int(row["user_id"]))
     try:
-        details = json.loads(row.pop("details_json") or "[]")
+        raw_details = json.loads(row.pop("details_json") or "[]")
     except Exception:
-        details = []
+        raw_details = []
+
+    if can_view_case_io:
+        details = raw_details
+    else:
+        details = [
+            {
+                "case": d.get("case"),
+                "status": d.get("status"),
+                "time_ms": d.get("time_ms", 0),
+                "memory_kb": d.get("memory_kb", 0),
+            }
+            for d in raw_details
+        ]
 
     row["details"] = details
     if not can_view_code:
         row["code"] = ""
         row["compile_msg"] = ""
     row["can_view_code"] = can_view_code
+    row["can_view_case_io"] = can_view_case_io
     return row
 
 
@@ -601,7 +772,7 @@ def api_get_submission(
 def api_leaderboard():
     rows = fetch_all(
         """
-        SELECT username, nickname, is_guest, solved_count, submit_count
+        SELECT username, nickname, role, is_guest, solved_count, submit_count
         FROM users
         WHERE disabled = 0 AND (solved_count > 0 OR submit_count > 0)
         ORDER BY solved_count DESC, submit_count ASC, id ASC
@@ -644,7 +815,7 @@ def ops_purge_guests(_: bool = Depends(require_ops)):
 
 @app.post("/ops/api/compact-submissions")
 def ops_compact_submissions(_: bool = Depends(require_ops)):
-    """Trim bulky compiler tracebacks & old non-AC submission source strings to reclaim Neon space."""
+    """Trim bulky per-testcase IO strings on older non-AC records to reclaim Neon space if needed."""
     trimmed = execute(
         """
         UPDATE submissions
@@ -663,8 +834,10 @@ def ops_list_users(
 ):
     clauses = ["1=1"]
     params: List[Any] = []
-    if kind == "formal":
-        clauses.append("is_guest = 0 AND disabled = 0")
+    if kind == "teacher":
+        clauses.append("role IN ('teacher', 'admin') AND disabled = 0")
+    elif kind == "formal":
+        clauses.append("is_guest = 0 AND role = 'student' AND disabled = 0")
     elif kind == "guest":
         clauses.append("is_guest = 1")
     elif kind == "disabled":
@@ -679,7 +852,7 @@ def ops_list_users(
         SELECT id, username, nickname, role, is_guest, disabled, solved_count, submit_count, created_at
         FROM users
         WHERE {' AND '.join(clauses)}
-        ORDER BY id DESC
+        ORDER BY CASE WHEN role IN ('teacher', 'admin') THEN 0 ELSE 1 END ASC, id DESC
         LIMIT 300
         """,
         params,
@@ -693,11 +866,15 @@ def ops_create_user(req: OpsCreateUserReq, _: bool = Depends(require_ops)):
     if fetch_one("SELECT id FROM users WHERE username = %s", (uname,)):
         raise HTTPException(status_code=409, detail=f"账号 {uname} 已存在")
     nick = (req.nickname or uname).strip()
+    role = req.role if req.role in ("student", "teacher") else "student"
     uid = insert_returning_id(
-        "INSERT INTO users (username, nickname, password_hash, role, is_guest) VALUES (%s, %s, %s, 'student', 0)",
-        (uname, nick, hash_password(req.password)),
+        "INSERT INTO users (username, nickname, password_hash, role, is_guest) VALUES (%s, %s, %s, %s, 0)",
+        (uname, nick, hash_password(req.password), role),
     )
-    return {"ok": True, "user": {"id": uid, "username": uname, "nickname": nick, "password": req.password}}
+    return {
+        "ok": True,
+        "user": {"id": uid, "username": uname, "nickname": nick, "role": role, "password": req.password},
+    }
 
 
 @app.post("/ops/api/users/batch")
@@ -730,6 +907,8 @@ def ops_update_user(user_id: int, req: OpsUpdateUserReq, _: bool = Depends(requi
         execute("UPDATE users SET nickname = %s WHERE id = %s", (req.nickname.strip(), user_id))
     if req.disabled is not None:
         execute("UPDATE users SET disabled = %s WHERE id = %s", (1 if req.disabled else 0, user_id))
+    if req.role is not None:
+        execute("UPDATE users SET role = %s, is_guest = 0 WHERE id = %s", (req.role, user_id))
     if req.new_password:
         execute(
             "UPDATE users SET password_hash = %s, token_version = token_version + 1 WHERE id = %s",
